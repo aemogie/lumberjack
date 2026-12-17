@@ -86,11 +86,6 @@ initialise_everything (void)
               0);
     }
 
-  /* for some reason either hyprland/libwayland-server expects all ids
-     to be linearly increasing.  so the order you call wlw_genid()
-     should match the same order you layout your messages.  as the
-     messages in tx above are pool*N then buf*N, you cant do
-     (pool+buf)*N as a single loop. */
   for (i = 0; i < MAX_FACES; i++)
     {
       struct wl_shm_pool_r_create_buffer *buf = &tx.buffers[i];
