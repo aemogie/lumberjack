@@ -266,7 +266,7 @@ resize_window (void)
 static void
 on_configure (const struct wlw_untyped *msg)
 {
-  const struct xdg_surface_e_configure *event = (const void *) msg;
+  const struct xdg_surface_e_configure *event = (const void *) msg->payload;
   struct xdg_surface_r_ack_configure request;
 
   if (width != pending_width || height != pending_height)
