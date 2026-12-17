@@ -209,12 +209,6 @@ resize_window (void)
   int tx_start = 0;
   int new_size = pending_width * pending_height * 4;
   int next = (front + 1) % MAX_FACES;
-  static int first_run = 1;
-  if (first_run)
-    {
-      first_run = 0;
-      return;
-    }
 
   if (new_size > faces[next].cap)
     {
@@ -275,14 +269,14 @@ on_configure (const struct wlw_untyped *msg)
   const struct xdg_surface_e_configure *event = (const void *) msg->payload;
   struct xdg_surface_r_ack_configure request;
 
-  if (width != pending_width || height != pending_height)
-    resize_window ();
-
   request.hdr =
     wlw_make_header (msg->hdr.object, sizeof (request),
                      xdg_surface_r_ack_configure_op);
   request.serial = event->serial;
   write (wlw_sockfd, &request, sizeof (request));
+
+  if (width != pending_width || height != pending_height)
+    resize_window ();
 }
 
 static void
