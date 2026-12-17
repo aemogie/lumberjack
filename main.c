@@ -209,6 +209,12 @@ resize_window (void)
   int tx_start = 0;
   int new_size = pending_width * pending_height * 4;
   int next = (front + 1) % MAX_FACES;
+  static int first_run = 1;
+  if (first_run)
+    {
+      first_run = 0;
+      return;
+    }
 
   if (new_size > faces[next].cap)
     {
