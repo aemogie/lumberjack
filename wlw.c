@@ -306,6 +306,8 @@ static const int wlw_dispatch_table_offsets[wlw_interfaces_len] = {
   offsetof (struct _wlw_dispatch_table, wl_buffer) / sizeof (wlw_callback),
 };
 
+static wlw_callback wlw_dispatch_fallback;
+
 static void
 wlw_register (enum wlw_interface interface, int opcode, wlw_callback cb)
 {
@@ -335,6 +337,8 @@ wlw_dispatch (const struct wlw_untyped *msg)
   wlw_callback cb = wlw_dispatch_table.as_array[entry];
   if (cb)
     cb (msg);
+  else if (wlw_dispatch_fallback)
+    wlw_dispatch_fallback (msg);
 }
 
 struct wl_display_r_get_registry

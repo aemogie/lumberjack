@@ -1,8 +1,8 @@
 #define _GNU_SOURCE
 #include "wlw.c"
+#include <string.h>
 #include <stdio.h>
 #include <sys/mman.h>
-
 static wlw_word should_stop;
 static wlw_word compositor;
 static wlw_word seat;
@@ -10,21 +10,16 @@ static wlw_word surface;
 static wlw_word wm_base;
 static wlw_word shm;
 static wlw_word width, height;
-static wlw_word pending_width, pending_height;
+static wlw_word pending_width = 512, pending_height = 512;
 
-struct face
+static struct
 {
   wlw_word pool;
   wlw_word buffer;
   int fd;
   int cap;
   uint32_t *fb;
-};
-
-#define MAX_FACES 3
-static struct face faces[MAX_FACES] = { 0 };
-
-static int front = -1;
+} face;
 
 static void
 on_error (const struct wlw_untyped *msg)
@@ -45,11 +40,10 @@ initialise_everything (void)
     struct wl_compositor_r_create_surface surface;
     struct xdg_wm_base_r_get_xdg_surface xdg_surface;
     struct xdg_surface_r_get_toplevel toplevel;
-    struct wl_shm_r_create_pool pools[MAX_FACES];
-    struct wl_shm_pool_r_create_buffer buffers[MAX_FACES];
+    struct wl_shm_r_create_pool pool;
+    struct wl_shm_pool_r_create_buffer buffer;
     struct wl_surface_r_commit commit;
   } tx = { 0 };
-  int i;
 
   tx.surface.hdr = wlw_make_header (compositor, sizeof (tx.surface),
                                     wl_compositor_r_create_surface_op);
@@ -67,58 +61,43 @@ initialise_everything (void)
                      xdg_surface_r_get_toplevel_op);
   tx.toplevel.id = wlw_genid (xdg_toplevel_i);
 
-  for (i = 0; i < MAX_FACES; i++)
-    {
-      struct wl_shm_r_create_pool *pool = &tx.pools[i];
-      struct face *face = &faces[i];
+  face.cap = pending_width * pending_height * 4;
+  face.fd = memfd_create ("wl_shm", MFD_CLOEXEC);
+  ftruncate (face.fd, face.cap);
+  face.fb =
+    mmap (NULL, face.cap, PROT_READ | PROT_WRITE, MAP_SHARED, face.fd, 0);
+  memset (face.fb, 0xFF, face.cap);     /* clear */
 
-      pool->hdr =
-        wlw_make_header (shm, sizeof (tx.pools[i]), wl_shm_r_create_pool_op);
-      pool->id = wlw_genid (wl_shm_pool_i);
-      pool->size = 4;
+  tx.pool.hdr =
+    wlw_make_header (shm, sizeof (tx.pool), wl_shm_r_create_pool_op);
+  tx.pool.id = wlw_genid (wl_shm_pool_i);
+  tx.pool.size = face.cap;
+  face.pool = tx.pool.id;
 
-      face->pool = pool->id;
-      face->cap = pool->size;
-      face->fd = memfd_create ("wl_shm", MFD_CLOEXEC);
-      ftruncate (face->fd, face->cap);
-      face->fb =
-        mmap (NULL, face->cap, PROT_READ | PROT_WRITE, MAP_SHARED, face->fd,
-              0);
-    }
-
-  for (i = 0; i < MAX_FACES; i++)
-    {
-      struct wl_shm_pool_r_create_buffer *buf = &tx.buffers[i];
-      struct face *face = &faces[i];
-
-      buf->hdr =
-        wlw_make_header (face->pool, sizeof (tx.buffers[i]),
-                         wl_shm_pool_r_create_buffer_op);
-      buf->id = wlw_genid (wl_buffer_i);
-      buf->offset = 0;
-      buf->width = 1;
-      buf->height = 1;
-      buf->stride = 4;
-      buf->format = wl_shm_format_argb8888;
-      face->buffer = buf->id;
-    }
+  tx.buffer.hdr =
+    wlw_make_header (face.pool, sizeof (tx.buffer),
+                     wl_shm_pool_r_create_buffer_op);
+  tx.buffer.id = wlw_genid (wl_buffer_i);
+  tx.buffer.offset = 0;
+  tx.buffer.width = pending_width;
+  tx.buffer.height = pending_height;
+  tx.buffer.stride = pending_width * 4;
+  tx.buffer.format = wl_shm_format_argb8888;
+  face.buffer = tx.buffer.id;
 
   tx.commit.hdr = wlw_make_header (tx.surface.id, sizeof (tx.commit),
                                    wl_surface_r_commit_op);
 
   {
-    /* the ugliest syscall so far ive had to use */
+    /* the ugliest syscall so far ive had to use.  the macros are
+       mainly just alignment to size_t. */
 
     struct msghdr prep = { 0 };
     struct iovec iov;
     struct cmsghdr *cmsg = NULL;
 
-    int fds[MAX_FACES];
-    /* just alloacting (struct cmsghdr + fds), both aligned to size_t  */
-    char buf[CMSG_SPACE (sizeof (fds))] = { 0 };
-    int i;
-    for (i = 0; i < MAX_FACES; i++)
-      fds[i] = faces[i].fd;
+    /* just alloacting (struct cmsghdr + int fd), both aligned to size_t  */
+    char buf[CMSG_SPACE (sizeof (face.fd))] = { 0 };
 
     /* one singular iovec */
     iov.iov_base = &tx;
@@ -129,14 +108,15 @@ initialise_everything (void)
     prep.msg_control = buf;
     prep.msg_controllen = sizeof (buf);
 
-    /* basically dereferencing prep.msg_control, which is buf */
+    /* it basically just dereferences prep.msg_control, which is buf */
     cmsg = CMSG_FIRSTHDR (&prep);
     cmsg->cmsg_level = SOL_SOCKET;
     cmsg->cmsg_type = SCM_RIGHTS;
-    cmsg->cmsg_len = CMSG_LEN (sizeof (fds));
+    cmsg->cmsg_len = CMSG_LEN (sizeof (face.fd));
     /* CMSG_DATA(cmsg) should be just (void*)(cmsg[1]),
-       aka (void*)((struct cmsghdr*)buf)[1] */
-    memcpy (CMSG_DATA (cmsg), fds, sizeof (fds));
+       aka (void*)((struct cmsghdr*)buf)[1]
+       aka take buf, skip the header */
+    memcpy (CMSG_DATA (cmsg), &face.fd, sizeof (face.fd));
 
     sendmsg (wlw_sockfd, &prep, 0);
   }
@@ -169,24 +149,10 @@ static void
 on_toplevel_configure (const struct wlw_untyped *msg)
 {
   const struct xdg_toplevel_e_configure *event = (const void *) msg->payload;
-  pending_width = event->width;
-  pending_height = event->height;
-}
-
-static void
-clear_front (void)
-{
-  wlw_word x, y;
-  for (x = 0; x < width; x++)
-    for (y = 0; y < height; y++)
-      {
-        uint8_t r = 0, g = 0, b = 0;
-        r = front == 0 ? 0xFF : 0x00;
-        g = front == 1 ? 0xFF : 0x00;
-        b = front == 2 ? 0xFF : 0x00;
-        faces[front].fb[y * width + x] = 0xFF << 24
-          | r << 16 | g << 8 | b << 0;
-      }
+  if (event->width)
+    pending_width = event->width;
+  if (event->height)
+    pending_height = event->height;
 }
 
 static void
@@ -201,32 +167,30 @@ resize_window (void)
     struct wl_surface_r_damage_buffer damage;
     struct wl_surface_r_commit commit;
   } tx;
-  int tx_start = 0;
   int new_size = pending_width * pending_height * 4;
-  int next = (front + 1) % MAX_FACES;
+  int needs_resize /* wrt backing buffer */  = new_size > face.cap;
 
-  if (new_size > faces[next].cap)
+  if (needs_resize)
     {
-      ftruncate (faces[next].fd, new_size);
-      faces[next].fb =
-        mremap (faces[next].fb, faces[next].cap, new_size, MREMAP_MAYMOVE);
+      ftruncate (face.fd, new_size);
+      face.fb = mremap (face.fb, face.cap, new_size, MREMAP_MAYMOVE);
+      face.cap = new_size;
+      memset (face.fb, 0xFF, face.cap); /* clear */
+
       tx.resize.hdr =
-        wlw_make_header (faces[next].pool, sizeof (tx.resize),
+        wlw_make_header (face.pool, sizeof (tx.resize),
                          wl_shm_pool_r_resize_op);
-      tx.resize.size = new_size;
-      faces[next].cap = new_size;
+      tx.resize.size = face.cap;
     }
-  else
-    tx_start = offsetof (__typeof__ (tx), destroy);
 
   tx.destroy.hdr =
-    wlw_make_header (faces[next].buffer, sizeof (tx.destroy),
+    wlw_make_header (face.buffer, sizeof (tx.destroy),
                      wl_buffer_r_destroy_op);
 
   tx.buffer.hdr =
-    wlw_make_header (faces[next].pool, sizeof (tx.buffer),
+    wlw_make_header (face.pool, sizeof (tx.buffer),
                      wl_shm_pool_r_create_buffer_op);
-  tx.buffer.id = faces[next].buffer;
+  tx.buffer.id = face.buffer;
   tx.buffer.offset = 0;
   tx.buffer.width = pending_width;
   tx.buffer.height = pending_height;
@@ -235,7 +199,7 @@ resize_window (void)
 
   tx.attach.hdr =
     wlw_make_header (surface, sizeof (tx.attach), wl_surface_r_attach_op);
-  tx.attach.buffer = faces[next].buffer;
+  tx.attach.buffer = face.buffer;
   tx.attach.x = 0;
   tx.attach.y = 0;
 
@@ -252,10 +216,12 @@ resize_window (void)
 
   width = pending_width;
   height = pending_height;
-  front = next;
-  clear_front ();
 
-  write (wlw_sockfd, ((char *) &tx) + tx_start, sizeof (tx) - tx_start);
+  if (needs_resize)
+    write (wlw_sockfd, (char *) &tx, sizeof (tx));
+  else
+    write (wlw_sockfd, ((char *) &tx) + sizeof (tx.resize),
+           sizeof (tx) - sizeof (tx.resize));
 }
 
 static void
@@ -292,6 +258,30 @@ on_close (const struct wlw_untyped *msg)
   (void) msg;
 }
 
+static void
+on_fallback (const struct wlw_untyped *msg)
+{
+  enum wlw_interface interface = wlw_typeof[msg->hdr.object];
+  uint16_t opcode = wlw_get_opcode (&msg->hdr);
+
+  switch (interface << 16 | opcode)
+    {
+    case (wl_shm_i << 16 | wl_shm_e_format_op):
+    case (wl_display_i << 16 | wl_display_e_delete_id_op):
+    case (wl_seat_i << 16 | wl_seat_e_name_op):
+    case (wl_seat_i << 16 | wl_seat_e_capabilities_op):
+    case (wl_surface_i << 16 | wl_surface_e_preferred_buffer_scale_op):
+    case (wl_surface_i << 16 | wl_surface_e_preferred_buffer_transform_op):
+    case (wl_buffer_i << 16 | wl_buffer_e_release_op):
+    case (xdg_toplevel_i << 16 | xdg_toplevel_e_wm_capabilities_op):
+      break;
+    default:
+      fprintf (stderr, "ignored %s.%d\n", wlw_interface_names[interface].str,
+               opcode);
+      _exit (1);
+    }
+}
+
 int
 main (void)
 {
@@ -302,6 +292,7 @@ main (void)
                 on_toplevel_configure);
   wlw_register (xdg_toplevel_i, xdg_toplevel_e_close_op, on_close);
   wlw_register (xdg_wm_base_i, xdg_wm_base_e_ping_op, on_ping);
+  wlw_dispatch_fallback = on_fallback;
 
   wlw_open ();
   {
