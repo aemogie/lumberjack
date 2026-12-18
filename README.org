@@ -13,7 +13,7 @@ trying to write a text editor in c. possibly my first ever proper c software.
   + subgoal: keep it readable enough so you can orient yourself quickly
 + dont do useless work, when we know the system invariants, assume as much as we can
 + avoid external libraries where possible
-  + exception: mesa vulkan drivers icds
+  + exception: mesa vulkan drivers
   + avoid codegen (just complicates the build process and readability)
 + hardware accelerated where it makes sense
 + stall and block where it makes sense (proper idle when not focused, no background work)
