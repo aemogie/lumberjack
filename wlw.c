@@ -49,6 +49,12 @@ struct wlw_string
   char str[1];
 };
 
+#define wlw_stringbuf(buf_len) \
+  struct { \
+    wlw_word len; \
+    char str[wlw_bytes_to_words(buf_len) * sizeof(wlw_word)]; \
+  }
+
 struct wlw_header
 {
   wlw_word object;
@@ -182,6 +188,21 @@ enum xdg_surface_interface
 };
 enum xdg_toplevel_interface
 {
+  xdg_toplevel_r_destroy_op = 0,
+  xdg_toplevel_r_set_parent_op,
+  xdg_toplevel_r_set_title_op,
+  xdg_toplevel_r_set_app_id_op,
+  xdg_toplevel_r_show_window_menu_op,
+  xdg_toplevel_r_move_op,
+  xdg_toplevel_r_resize_op,
+  xdg_toplevel_r_set_max_size_op,
+  xdg_toplevel_r_set_min_size_op,
+  xdg_toplevel_r_set_maximized_op,
+  xdg_toplevel_r_unset_maximized_op,
+  xdg_toplevel_r_set_fullscreen_op,
+  xdg_toplevel_r_unset_fullscreen_op,
+  xdg_toplevel_r_set_minimized_op,
+
   xdg_toplevel_e_configure_op = 0,
   xdg_toplevel_e_close_op,
   xdg_toplevel_e_configure_bounds_op,
@@ -444,6 +465,12 @@ struct xdg_surface_e_configure
 {
   wlw_word serial;
 };
+
+#define xdg_toplevel_rdyn_set_title_buf(title_buf) \
+struct { \
+  struct wlw_header hdr; \
+  wlw_stringbuf (title_buf) title; \
+}
 
 struct xdg_toplevel_e_configure
 {

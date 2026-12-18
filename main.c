@@ -42,6 +42,8 @@ initialise_everything (void)
     struct xdg_surface_r_get_toplevel toplevel;
     struct wl_shm_r_create_pool pool;
     struct wl_shm_pool_r_create_buffer buffer;
+    /* no dynamism needed, we know the exact string */
+      xdg_toplevel_rdyn_set_title_buf (sizeof ("lumberjack")) title;
     struct wl_surface_r_commit commit;
   } tx = { 0 };
 
@@ -85,6 +87,11 @@ initialise_everything (void)
   tx.buffer.format = wl_shm_format_argb8888;
   face.buffer = tx.buffer.id;
 
+  tx.title.hdr = wlw_make_header (tx.toplevel.id, sizeof (tx.title),
+                                  xdg_toplevel_r_set_title_op);
+  tx.title.title.len = sizeof ("lumberjack");
+  memcpy (tx.title.title.str, "lumberjack", sizeof ("lumberjack"));
+
   tx.commit.hdr = wlw_make_header (tx.surface.id, sizeof (tx.commit),
                                    wl_surface_r_commit_op);
 
@@ -93,17 +100,16 @@ initialise_everything (void)
        mainly just alignment to size_t. */
 
     struct msghdr prep = { 0 };
-    struct iovec iov;
+    struct iovec iov[1];        /* 1 singular iovec */
     struct cmsghdr *cmsg = NULL;
 
     /* just alloacting (struct cmsghdr + int fd), both aligned to size_t  */
     char buf[CMSG_SPACE (sizeof (face.fd))] = { 0 };
 
-    /* one singular iovec */
-    iov.iov_base = &tx;
-    iov.iov_len = sizeof (tx);
-    prep.msg_iov = &iov;
-    prep.msg_iovlen = 1;
+    iov[0].iov_base = &tx;
+    iov[0].iov_len = sizeof (tx);
+    prep.msg_iov = iov;
+    prep.msg_iovlen = sizeof (iov) / sizeof (*iov);
 
     prep.msg_control = buf;
     prep.msg_controllen = sizeof (buf);
