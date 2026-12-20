@@ -181,13 +181,18 @@ resize_window (void)
       ftruncate (face.fd, new_size);
       face.fb = mremap (face.fb, face.cap, new_size, MREMAP_MAYMOVE);
       face.cap = new_size;
-      memset (face.fb, 0xFF, face.cap); /* clear */
 
       tx.resize.hdr =
         wlw_make_header (face.pool, sizeof (tx.resize),
                          wl_shm_pool_r_resize_op);
       tx.resize.size = face.cap;
     }
+
+  {
+    unsigned int b;
+    for (b = 0; b < pending_width * pending_height; b++)
+      face.fb[b] = 0xFF00FF00 | (0xFF * b / (pending_width * pending_height));
+  }
 
   tx.destroy.hdr =
     wlw_make_header (face.buffer, sizeof (tx.destroy),
