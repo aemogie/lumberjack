@@ -270,9 +270,14 @@ on_ping (const struct wlw_untyped *msg)
 }
 
 /* refer to linux/input-event-codes.h */
+/* *INDENT-OFF* */
 static const char scancode_to_ascii[] = "\0"
   "\0001234567890-=\0"
-  "\tqwertyuiop{}\n" "\0asdfghjkl;'`\0" "\\zxcvbnm,./\0*\0" " ";
+  "\tqwertyuiop{}\n"
+  "\0asdfghjkl;'`\0"
+  "\\zxcvbnm,./\0*\0"
+  " ";
+/* *INDENT-ON* */
 
 static void
 on_key (const struct wlw_untyped *msg)
