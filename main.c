@@ -37,6 +37,9 @@ initialise_everything (void)
 {
   struct
   {
+    /* -- getting input */
+    struct wl_seat_r_get_keyboard keyboard;
+    /* -- putting a thing on the screen */
     struct wl_compositor_r_create_surface surface;
     struct xdg_wm_base_r_get_xdg_surface xdg_surface;
     struct xdg_surface_r_get_toplevel toplevel;
@@ -46,6 +49,10 @@ initialise_everything (void)
       xdg_toplevel_rdyn_set_title_buf (sizeof ("lumberjack")) title;
     struct wl_surface_r_commit commit;
   } tx = { 0 };
+
+  tx.keyboard.hdr =
+    wlw_make_header (seat, sizeof (tx.keyboard), wl_seat_r_get_keyboard_op);
+  tx.keyboard.id = wlw_genid (wl_keyboard_i);
 
   tx.surface.hdr = wlw_make_header (compositor, sizeof (tx.surface),
                                     wl_compositor_r_create_surface_op);
@@ -262,6 +269,21 @@ on_ping (const struct wlw_untyped *msg)
   write (wlw_sockfd, &pong, sizeof (pong));
 }
 
+/* refer to linux/input-event-codes.h */
+static const char scancode_to_ascii[] = "\0"
+  "\0001234567890-=\0"
+  "\tqwertyuiop{}\n" "\0asdfghjkl;'`\0" "\\zxcvbnm,./\0*\0" " ";
+
+static void
+on_key (const struct wlw_untyped *msg)
+{
+  struct wl_keyboard_e_key *key = (void *) msg->payload;
+  if (key->state == wl_keyboard_key_state_released
+      && scancode_to_ascii[key->key])
+    putchar (scancode_to_ascii[key->key]);
+  fflush (stdout);
+}
+
 static void
 on_close (const struct wlw_untyped *msg)
 {
@@ -285,11 +307,15 @@ on_fallback (const struct wlw_untyped *msg)
     case (wl_surface_i << 16 | wl_surface_e_preferred_buffer_transform_op):
     case (wl_buffer_i << 16 | wl_buffer_e_release_op):
     case (xdg_toplevel_i << 16 | xdg_toplevel_e_wm_capabilities_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_keymap_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_repeat_info_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_modifiers_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_enter_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_leave_op):
       break;
     default:
       fprintf (stderr, "ignored %s.%d\n", wlw_interface_names[interface].str,
                opcode);
-      _exit (1);
     }
 }
 
@@ -303,6 +329,7 @@ main (void)
                 on_toplevel_configure);
   wlw_register (xdg_toplevel_i, xdg_toplevel_e_close_op, on_close);
   wlw_register (xdg_wm_base_i, xdg_wm_base_e_ping_op, on_ping);
+  wlw_register (wl_keyboard_i, wl_keyboard_e_key_op, on_key);
   wlw_dispatch_fallback = on_fallback;
 
   wlw_open ();

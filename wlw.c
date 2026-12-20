@@ -545,4 +545,26 @@ struct wl_buffer_r_destroy
   struct wlw_header hdr;
 };
 
+struct wl_seat_r_get_keyboard
+{
+  struct wlw_header hdr;
+  wlw_new_id id;
+};
+
+enum wl_keyboard_key_state
+{
+  wl_keyboard_key_state_released = 0,
+  wl_keyboard_key_state_pressed = 1,
+  wl_keyboard_key_state_repeated = 2
+};
+
+struct wl_keyboard_e_key
+{
+  wlw_word serial;
+  wlw_word time;
+  wlw_word key;
+  wlw_word state;
+};
+
+
 #endif /* _WLW_C */
