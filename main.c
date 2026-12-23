@@ -3,6 +3,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <sys/mman.h>
+#include <linux/input.h>
+
 static wlw_word should_stop;
 static wlw_word compositor;
 static wlw_word seat;
@@ -273,19 +275,50 @@ on_ping (const struct wlw_untyped *msg)
 /* *INDENT-OFF* */
 static const char scancode_to_ascii[] = "\0"
   "\0001234567890-=\0"
-  "\tqwertyuiop{}\n"
+  "\tqwertyuiop[]\n"
   "\0asdfghjkl;'`\0"
   "\\zxcvbnm,./\0*\0"
+  " ";
+
+static const char scancode_to_ascii_shifted[] = "\0"
+  "\000!@#$%^&*()_+\0"
+  "\tQWERTYUIOP{}\n"
+  "\0ASDFGHJKL:\"~\0"
+  "|ZXCVBNM<>?\0*\0"
   " ";
 /* *INDENT-ON* */
 
 static void
 on_key (const struct wlw_untyped *msg)
 {
+  enum
+  {
+    lshift = 1 << 0,
+    rshift = 1 << 1
+  };
+  static unsigned char shifted = 0;
   struct wl_keyboard_e_key *key = (void *) msg->payload;
-  if (key->state == wl_keyboard_key_state_released
-      && scancode_to_ascii[key->key])
+  if (key->key == KEY_LEFTSHIFT || key->key == KEY_RIGHTSHIFT)
+    switch ((enum wl_keyboard_key_state) key->state)
+      {
+      case wl_keyboard_key_state_released:
+        shifted &= key->key == KEY_LEFTSHIFT ? ~lshift : ~rshift;
+        break;
+      case wl_keyboard_key_state_repeated:
+      case wl_keyboard_key_state_pressed:
+        shifted |= key->key == KEY_LEFTSHIFT ? lshift : rshift;
+        break;
+      }
+  else if (key->key == KEY_ESC)
+    should_stop = key->state == wl_keyboard_key_state_released;
+  else if (key->state == wl_keyboard_key_state_released)
+    return;
+  else if (!shifted && key->key < sizeof (scancode_to_ascii)
+           && scancode_to_ascii[key->key])
     putchar (scancode_to_ascii[key->key]);
+  else if (shifted && key->key < sizeof (scancode_to_ascii_shifted)
+           && scancode_to_ascii_shifted[key->key])
+    putchar (scancode_to_ascii_shifted[key->key]);
   fflush (stdout);
 }
 
