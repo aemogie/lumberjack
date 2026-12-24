@@ -105,6 +105,18 @@ _wlw_recv_refill ()
 }
 
 static const struct wlw_untyped *
+wlw_peek (void)
+{
+  const struct wlw_untyped *msg =
+    (const struct wlw_untyped *) &reader_buf[reader_head];
+  if (reader_end - reader_head < (int) sizeof (struct wlw_header))
+    return NULL;
+  if (reader_end - reader_head < wlw_get_size (&msg->hdr))
+    return NULL;
+  return msg;
+}
+
+static const struct wlw_untyped *
 wlw_recv (void)
 {
   const struct wlw_untyped *msg;
@@ -286,7 +298,7 @@ static const struct
   { sizeof ("wl_buffer"), "wl_buffer" },
 };
 
-typedef void (*wlw_callback) (const struct wlw_untyped * msg);
+typedef void (*wlw_callback) (const struct wlw_untyped * msg, int n);
 struct _wlw_dispatch_table
 {
   wlw_callback wl_display[wl_display_e_len];
@@ -349,17 +361,41 @@ wlw_genid (enum wlw_interface interface)
   return ctr;
 }
 
-static void
-wlw_dispatch (const struct wlw_untyped *msg)
+static const struct wlw_untyped *
+wlw_iter_next (const struct wlw_untyped **msgs, int *n)
 {
-  enum wlw_interface interface = wlw_typeof[msg->hdr.object];
-  uint16_t opcode = wlw_get_opcode (&msg->hdr);
+  const struct wlw_untyped *msg = *msgs;
+  const char *in_bytes = (const char *) msg;
+  (*n)--;
+  if (*n == 0)
+    return NULL;
+  in_bytes += wlw_get_size (&msg->hdr);
+  *msgs = (const struct wlw_untyped *) in_bytes;
+  return msg;
+}
+
+static void
+wlw_dispatch ()
+{
+  const struct wlw_untyped *base = wlw_recv (), *seek = NULL;
+  int n = 1;
+  enum wlw_interface interface = wlw_typeof[base->hdr.object];
+  uint16_t opcode = wlw_get_opcode (&base->hdr);
   int entry = wlw_dispatch_table_offsets[interface] + opcode;
   wlw_callback cb = wlw_dispatch_table.as_array[entry];
+
+  while ((seek = wlw_peek ())
+         && wlw_typeof[seek->hdr.object] == interface
+         && wlw_get_opcode (&seek->hdr) == opcode)
+    {
+      wlw_recv ();
+      n++;
+    }
+
   if (cb)
-    cb (msg);
+    cb (base, n);
   else if (wlw_dispatch_fallback)
-    wlw_dispatch_fallback (msg);
+    wlw_dispatch_fallback (base, n);
 }
 
 struct wl_display_r_get_registry

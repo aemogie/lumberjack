@@ -24,11 +24,12 @@ static struct
 } face;
 
 static void
-on_error (const struct wlw_untyped *msg)
+on_error (const struct wlw_untyped *msgs, int n)
 {
-  const struct wl_display_e_error *error = (const void *) msg;
+  const struct wl_display_e_error *error = (const void *) &msgs[0];
   const char *obj_name =
     wlw_interface_names[wlw_typeof[error->object_id]].str;
+  assert (n == 1);
   fprintf (stderr, "wl error (%s.%d): %s\n", obj_name, error->code,
            error->message.str);
   exit (error->code);
@@ -138,32 +139,37 @@ initialise_everything (void)
 }
 
 static void
-on_registry_global (const struct wlw_untyped *msg)
+on_registry_global (const struct wlw_untyped *msgs, int n)
 {
-  struct wl_registry_e_global_ptrs ptrs = wl_registry_e_global (msg);
-  const char *iname = ptrs.interface->str;
+  const struct wlw_untyped *msg;
+  while ((msg = wlw_iter_next (&msgs, &n)))
+    {
+      struct wl_registry_e_global_ptrs ptrs = wl_registry_e_global (msg);
+      const char *iname = ptrs.interface->str;
 
-  if (!compositor
-      && !strcmp (iname, wlw_interface_names[wl_compositor_i].str))
-    compositor = wl_registry_r_bind (msg->hdr.object, wl_compositor_i, ptrs);
-  else if (!seat && !strcmp (iname, wlw_interface_names[wl_seat_i].str))
-    seat = wl_registry_r_bind (msg->hdr.object, wl_seat_i, ptrs);
-  else if (!wm_base
-           && !strcmp (iname, wlw_interface_names[xdg_wm_base_i].str))
-    wm_base = wl_registry_r_bind (msg->hdr.object, xdg_wm_base_i, ptrs);
-  else if (!shm && !strcmp (iname, wlw_interface_names[wl_shm_i].str))
-    shm = wl_registry_r_bind (msg->hdr.object, wl_shm_i, ptrs);
-  else
-    return;
+      if (!compositor
+          && !strcmp (iname, wlw_interface_names[wl_compositor_i].str))
+        compositor =
+          wl_registry_r_bind (msg->hdr.object, wl_compositor_i, ptrs);
+      else if (!seat && !strcmp (iname, wlw_interface_names[wl_seat_i].str))
+        seat = wl_registry_r_bind (msg->hdr.object, wl_seat_i, ptrs);
+      else if (!wm_base
+               && !strcmp (iname, wlw_interface_names[xdg_wm_base_i].str))
+        wm_base = wl_registry_r_bind (msg->hdr.object, xdg_wm_base_i, ptrs);
+      else if (!shm && !strcmp (iname, wlw_interface_names[wl_shm_i].str))
+        shm = wl_registry_r_bind (msg->hdr.object, wl_shm_i, ptrs);
+    }
 
   if (compositor && seat && wm_base && shm)
     initialise_everything ();
 }
 
 static void
-on_toplevel_configure (const struct wlw_untyped *msg)
+on_toplevel_configure (const struct wlw_untyped *msgs, int n)
 {
-  const struct xdg_toplevel_e_configure *event = (const void *) msg->payload;
+  const struct xdg_toplevel_e_configure *event =
+    (const void *) &msgs[0].payload;
+  assert (n == 1);
   if (event->width)
     pending_width = event->width;
   if (event->height)
@@ -245,13 +251,15 @@ resize_window (void)
 }
 
 static void
-on_configure (const struct wlw_untyped *msg)
+on_configure (const struct wlw_untyped *msgs, int n)
 {
-  const struct xdg_surface_e_configure *event = (const void *) msg->payload;
+  const struct xdg_surface_e_configure *event =
+    (const void *) &msgs[0].payload;
   struct xdg_surface_r_ack_configure request;
+  assert (n == 1);
 
   request.hdr =
-    wlw_make_header (msg->hdr.object, sizeof (request),
+    wlw_make_header (msgs[0].hdr.object, sizeof (request),
                      xdg_surface_r_ack_configure_op);
   request.serial = event->serial;
   write (wlw_sockfd, &request, sizeof (request));
@@ -261,12 +269,14 @@ on_configure (const struct wlw_untyped *msg)
 }
 
 static void
-on_ping (const struct wlw_untyped *msg)
+on_ping (const struct wlw_untyped *msgs, int n)
 {
-  struct xdg_wm_base_e_ping *ping = (void *) msg->payload;
+  struct xdg_wm_base_e_ping *ping = (void *) &msgs[0].payload;
   struct xdg_wm_base_r_pong pong;
+  assert (n == 1);
   pong.hdr =
-    wlw_make_header (msg->hdr.object, sizeof (pong), xdg_wm_base_r_pong_op);
+    wlw_make_header (msgs[0].hdr.object, sizeof (pong),
+                     xdg_wm_base_r_pong_op);
   pong.serial = ping->serial;
   write (wlw_sockfd, &pong, sizeof (pong));
 }
@@ -289,15 +299,18 @@ static const char scancode_to_ascii_shifted[] = "\0"
 /* *INDENT-ON* */
 
 static void
-on_key (const struct wlw_untyped *msg)
+on_key (const struct wlw_untyped *msgs, int n)
 {
   enum
   {
     lshift = 1 << 0,
     rshift = 1 << 1
   };
+  const struct wl_keyboard_e_key *key = (const void *) &msgs[0].payload;
   static unsigned char shifted = 0;
-  struct wl_keyboard_e_key *key = (void *) msg->payload;
+  /* seems i never get batches of keys, which basically was my main use case for batching */
+  assert (n == 1);
+
   if (key->key == KEY_LEFTSHIFT || key->key == KEY_RIGHTSHIFT)
     switch ((enum wl_keyboard_key_state) key->state)
       {
@@ -323,17 +336,18 @@ on_key (const struct wlw_untyped *msg)
 }
 
 static void
-on_close (const struct wlw_untyped *msg)
+on_close (const struct wlw_untyped *msgs, int n)
 {
   should_stop = 1;
-  (void) msg;
+  (void) msgs;
+  (void) n;
 }
 
 static void
-on_fallback (const struct wlw_untyped *msg)
+on_fallback (const struct wlw_untyped *msgs, int n)
 {
-  enum wlw_interface interface = wlw_typeof[msg->hdr.object];
-  uint16_t opcode = wlw_get_opcode (&msg->hdr);
+  enum wlw_interface interface = wlw_typeof[msgs[0].hdr.object];
+  uint16_t opcode = wlw_get_opcode (&msgs[0].hdr);
 
   switch (interface << 16 | opcode)
     {
@@ -352,8 +366,8 @@ on_fallback (const struct wlw_untyped *msg)
     case (wl_keyboard_i << 16 | wl_keyboard_e_leave_op):
       break;
     default:
-      fprintf (stderr, "ignored %s.%d\n", wlw_interface_names[interface].str,
-               opcode);
+      fprintf (stderr, "ignored %d events: %s.%d\n", n,
+               wlw_interface_names[interface].str, opcode);
     }
 }
 
@@ -378,7 +392,7 @@ main (void)
     write (wlw_sockfd, &msg, sizeof (msg));
   }
   while (!should_stop)
-    wlw_dispatch (wlw_recv ());
+    wlw_dispatch ();
 
   return 0;
 }
