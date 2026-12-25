@@ -12,8 +12,8 @@ main: main.c wlw.c
 fonttool: fonttool.c
 	$(CC) -Wall -Wextra -lfreetype fonttool.c -o fonttool
 
-font: fonttool
-	./fonttool $(shell fc-list "Aporetic Sans Mono:style=Regular" -f"%{file}")
+font.pgm: fonttool
+	./fonttool $(shell fc-list "Aporetic Sans Mono:style=Regular" -f"%{file}") font.pgm
 
 $(SRCS): %: always
 	@indent -gnu -nut -sar $(shell sed -n \
