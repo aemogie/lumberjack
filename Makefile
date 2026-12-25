@@ -17,7 +17,7 @@ font.pgm: fonttool
 	./fonttool
 
 $(SRCS): %: always
-	@indent -gnu -nut -sar $(shell sed -n \
+	@indent -pmt -gnu -nut -sar $(shell sed -n \
 	               -e 's/^typedef.* (\*\([^)]*\).*;$$/-T\1/p' \
 	               -e 's/^typedef.* \([^ ]*\);$$/-T\1/p' \
 	               -e 's/^} \([^ ]*\);$$/-T\1/p' $@) $@
