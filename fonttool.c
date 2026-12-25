@@ -5,30 +5,18 @@
 #include <freetype/freetype.h>
 #include <sys/param.h>
 
-#define ASCII_START 0x20
-#define ASCII_END 0x7F
-#define ASCII_COUNT (ASCII_END - ASCII_START)
-#define FONT_WIDTH 16
-#define FONT_HEIGHT 16
-#define FONT_WIDTH_MAX (FONT_WIDTH / 2)
-#define FONT_HEIGHT_MAX (FONT_HEIGHT + (FONT_HEIGHT / 4 * 3))
-#define FONT_BASELINE (FONT_HEIGHT + (FONT_HEIGHT / 4 * 1))
-#define GLYPH_SIZE (1 * FONT_WIDTH_MAX * FONT_HEIGHT_MAX)
-
-#define ROW_MAJOR 0
-#define ROW_STRIDE (FONT_WIDTH_MAX * ASCII_COUNT)
+#include "fontconfig.h"
 
 static unsigned char buf[GLYPH_SIZE * ASCII_COUNT];
 
 int
-main (int argc, const char **argv)
+main ()
 {
-  assert (argc == 3);
   FT_Library library;
   FT_Init_FreeType (&library);
 
   FT_Face face;
-  FT_New_Face (library, argv[1], 0, &face);
+  FT_New_Face (library, FONT_SRC, 0, &face);
 
   FT_Set_Pixel_Sizes (face, FONT_WIDTH, FONT_HEIGHT);
   for (unsigned char c = ASCII_START; c < ASCII_END; c++)
@@ -62,7 +50,7 @@ main (int argc, const char **argv)
               face->glyph->bitmap.buffer[y * face->glyph->bitmap.pitch + x];
           }
     }
-  int fd = creat (argv[2], 0666);
+  int fd = creat (FONT_DEST, 0666);
 #if defined(ROW_MAJOR) && ROW_MAJOR
   dprintf (fd, "P5\n%d %d\n%d\n", FONT_WIDTH_MAX * ASCII_COUNT,
            FONT_HEIGHT_MAX, 0xFF);

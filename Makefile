@@ -1,19 +1,20 @@
-SRCS=wlw.c main.c fonttool.c
+SRCS=wlw.c main.c fonttool.c fontconfig.h
 CC=gcc
 CFLAGS=-ansi -pedantic -Wall -Wextra -Werror -Wno-unused-function
 CFLAGS+=-ggdb -O0
 
-default: main
+default: main font.pgm
 	./main
 
 main: main.c wlw.c
 	$(CC) $(CFLAGS) main.c -o main
 
-fonttool: fonttool.c
-	$(CC) -Wall -Wextra -lfreetype fonttool.c -o fonttool
+fonttool: fonttool.c fontconfig.h
+	$(CC) -Wall -Wextra -lfreetype fonttool.c -o fonttool \
+	   -DFONT_SRC=$$(fc-list "Aporetic Sans Mono:style=Regular" -f'"%{file}"')
 
 font.pgm: fonttool
-	./fonttool $(shell fc-list "Aporetic Sans Mono:style=Regular" -f"%{file}") font.pgm
+	./fonttool
 
 $(SRCS): %: always
 	@indent -gnu -nut -sar $(shell sed -n \
