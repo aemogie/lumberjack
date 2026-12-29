@@ -606,6 +606,29 @@ struct wl_keyboard_e_key
 };
 
 
+/* not in the actual wayland spec.  it's in
+   libxkbcommon/src/keymap.h */
+enum wlw_keyboard_e_mod_index
+{
+  wlw_keyboard_e_mod_shift = 1 << 0,
+  wlw_keyboard_e_mod_caps = 1 << 1,
+  wlw_keyboard_e_mod_ctrl = 1 << 2,
+  wlw_keyboard_e_mod_mod1 = 1 << 3,
+  wlw_keyboard_e_mod_mod2 = 1 << 4,
+  wlw_keyboard_e_mod_mod3 = 1 << 5,
+  wlw_keyboard_e_mod_mod4 = 1 << 6,
+  wlw_keyboard_e_mod_mod5 = 1 << 7,
+};
+
+struct wlw_keyboard_e_modifiers
+{
+  wlw_word serial;
+  wlw_word mods_depressed;
+  wlw_word mods_latched;
+  wlw_word mods_locked;
+  wlw_word group;
+};
+
 /* setup code */
 
 static struct
