@@ -3,17 +3,26 @@
 
 trying to write a text editor in c. possibly my first ever proper c software.
 
-+ ~wlw.h~ is a bare minimum wayland client im working on right now
-+ todo: vulkan loader
-+ todo: rest of the editor
+* run
+#+BEGIN_SRC sh
+  tcc -run main.c
+  # or
+  cc main.c -o main && ./main
+#+END_SRC
 
 * goals
-+ single tu builds (ideally ~cc main.c -o ~/.local/bin/editor && editor~ to run)
++ single tu builds
 + all configured right in source, no configs or runtimes
   + subgoal: keep it readable enough so you can orient yourself quickly
 + dont do useless work, when we know the system invariants, assume as much as we can
 + avoid external libraries where possible
-  + exception: mesa vulkan drivers
+  + isolate them when i need them to tools that convert them to simpler things
   + avoid codegen (just complicates the build process and readability)
-+ hardware accelerated where it makes sense
 + stall and block where it makes sense (proper idle when not focused, no background work)
+
+* progress diary
+
++ can talk over the wayland wire
++ can open a wayland window
++ can draw a cpu-rendered framebuffer (and resize it with the window)
++ fonttool to convert ttf/otf to pgm (font bitmap)
