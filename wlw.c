@@ -1,11 +1,14 @@
+#define _GNU_SOURCE
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>
+
 #include <string.h>
 #include <assert.h>
 
@@ -32,7 +35,7 @@ wlw_open (void)
   assert (strlen (runtime_dir) + 1 + strlen (wayland_display) + 1 <=
           sizeof (addr.sun_path) && "socket path is too long");
 
-  strcpy (addr.sun_path, runtime_dir);
+  strcat (addr.sun_path, runtime_dir);
   strcat (addr.sun_path, "/");
   strcat (addr.sun_path, wayland_display);
 
@@ -602,5 +605,353 @@ struct wl_keyboard_e_key
   wlw_word state;
 };
 
+
+/* setup code */
+
+static struct
+{
+  wlw_word compositor;
+  wlw_word seat;
+  wlw_word surface;
+  wlw_word wm_base;
+  wlw_word shm;
+} wlw_state = { 0 };
+
+static struct
+{
+  wlw_word pool;
+  wlw_word buffer;
+  wlw_word width, height;
+  wlw_word pending_width, pending_height;
+  int fd;
+  int cap;
+  uint32_t *fb;
+} wlw_face = { 0,
+  .pending_width = 512,
+  .pending_height = 512,
+};
+
+static void
+wlw_on_error (const struct wlw_untyped *msgs, int n)
+{
+  const struct wl_display_e_error *error = (const void *) &msgs[0];
+  const char *obj_name =
+    wlw_interface_names[wlw_typeof[error->object_id]].str;
+  assert (n == 1);
+  fprintf (stderr, "wl error (%s.%d): %s\n", obj_name, error->code,
+           error->message.str);
+  exit (error->code);
+}
+
+static void
+wlw_initialise_everything (void)
+{
+  struct
+  {
+    /* -- getting input */
+    struct wl_seat_r_get_keyboard keyboard;
+    /* -- putting a thing on the screen */
+    struct wl_compositor_r_create_surface surface;
+    struct xdg_wm_base_r_get_xdg_surface xdg_surface;
+    struct xdg_surface_r_get_toplevel toplevel;
+    struct wl_shm_r_create_pool pool;
+    struct wl_shm_pool_r_create_buffer buffer;
+    /* no dynamism needed, we know the exact string */
+      xdg_toplevel_rdyn_set_title_buf (sizeof ("lumberjack")) title;
+    struct wl_surface_r_commit commit;
+  } tx = { 0 };
+
+  tx.keyboard.hdr =
+    wlw_make_header (wlw_state.seat, sizeof (tx.keyboard),
+                     wl_seat_r_get_keyboard_op);
+  tx.keyboard.id = wlw_genid (wl_keyboard_i);
+
+  tx.surface.hdr = wlw_make_header (wlw_state.compositor, sizeof (tx.surface),
+                                    wl_compositor_r_create_surface_op);
+  tx.surface.id = wlw_genid (wl_surface_i);
+  wlw_state.surface = tx.surface.id;
+
+  tx.xdg_surface.hdr =
+    wlw_make_header (wlw_state.wm_base, sizeof (tx.xdg_surface),
+                     xdg_wm_base_r_get_xdg_surface_op);
+  tx.xdg_surface.id = wlw_genid (xdg_surface_i);
+  tx.xdg_surface.surface = tx.surface.id;
+
+  tx.toplevel.hdr =
+    wlw_make_header (tx.xdg_surface.id, sizeof (tx.toplevel),
+                     xdg_surface_r_get_toplevel_op);
+  tx.toplevel.id = wlw_genid (xdg_toplevel_i);
+
+  wlw_face.cap = wlw_face.pending_width * wlw_face.pending_height * 4;
+  wlw_face.fd = memfd_create ("wl_shm", MFD_CLOEXEC);
+  ftruncate (wlw_face.fd, wlw_face.cap);
+  wlw_face.fb =
+    mmap (NULL, wlw_face.cap, PROT_READ | PROT_WRITE, MAP_SHARED, wlw_face.fd,
+          0);
+  memset (wlw_face.fb, 0xFF, wlw_face.cap);     // clear
+
+  tx.pool.hdr =
+    wlw_make_header (wlw_state.shm, sizeof (tx.pool),
+                     wl_shm_r_create_pool_op);
+  tx.pool.id = wlw_genid (wl_shm_pool_i);
+  tx.pool.size = wlw_face.cap;
+  wlw_face.pool = tx.pool.id;
+
+  tx.buffer.hdr =
+    wlw_make_header (wlw_face.pool, sizeof (tx.buffer),
+                     wl_shm_pool_r_create_buffer_op);
+  tx.buffer.id = wlw_genid (wl_buffer_i);
+  tx.buffer.offset = 0;
+  tx.buffer.width = wlw_face.pending_width;
+  tx.buffer.height = wlw_face.pending_height;
+  tx.buffer.stride = wlw_face.pending_width * 4;
+  tx.buffer.format = wl_shm_format_argb8888;
+  wlw_face.buffer = tx.buffer.id;
+
+  tx.title.hdr = wlw_make_header (tx.toplevel.id, sizeof (tx.title),
+                                  xdg_toplevel_r_set_title_op);
+  tx.title.title.len = sizeof ("lumberjack");
+  memcpy (tx.title.title.str, "lumberjack", sizeof ("lumberjack"));
+
+  tx.commit.hdr = wlw_make_header (tx.surface.id, sizeof (tx.commit),
+                                   wl_surface_r_commit_op);
+
+  {
+    /* the ugliest syscall so far ive had to use.  the macros are
+       mainly just alignment to size_t. */
+
+    struct msghdr prep = { 0 };
+    struct iovec iov[1];        /* 1 singular iovec */
+    struct cmsghdr *cmsg = NULL;
+
+    /* just alloacting (struct cmsghdr + int fd), both aligned to size_t  */
+    char buf[CMSG_SPACE (sizeof (wlw_face.fd))] = { 0 };
+
+    iov[0].iov_base = &tx;
+    iov[0].iov_len = sizeof (tx);
+    prep.msg_iov = iov;
+    prep.msg_iovlen = sizeof (iov) / sizeof (*iov);
+
+    prep.msg_control = buf;
+    prep.msg_controllen = sizeof (buf);
+
+    /* it basically just dereferences prep.msg_control, which is buf */
+    cmsg = CMSG_FIRSTHDR (&prep);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN (sizeof (wlw_face.fd));
+    /* CMSG_DATA(cmsg) should be just (void*)(cmsg[1]),
+       aka (void*)((struct cmsghdr*)buf)[1]
+       aka take buf, skip the header */
+    memcpy (CMSG_DATA (cmsg), &wlw_face.fd, sizeof (wlw_face.fd));
+
+    sendmsg (wlw_sockfd, &prep, 0);
+  }
+}
+
+static void
+wlw_on_registry_global (const struct wlw_untyped *msgs, int n)
+{
+  const struct wlw_untyped *msg;
+  while ((msg = wlw_iter_next (&msgs, &n)))
+    {
+      struct wl_registry_e_global_ptrs ptrs = wl_registry_e_global (msg);
+      const char *iname = ptrs.interface->str;
+
+      if (!wlw_state.compositor
+          && !strcmp (iname, wlw_interface_names[wl_compositor_i].str))
+        wlw_state.compositor =
+          wl_registry_r_bind (msg->hdr.object, wl_compositor_i, ptrs);
+      else if (!wlw_state.seat
+               && !strcmp (iname, wlw_interface_names[wl_seat_i].str))
+        wlw_state.seat =
+          wl_registry_r_bind (msg->hdr.object, wl_seat_i, ptrs);
+      else if (!wlw_state.wm_base
+               && !strcmp (iname, wlw_interface_names[xdg_wm_base_i].str))
+        wlw_state.wm_base =
+          wl_registry_r_bind (msg->hdr.object, xdg_wm_base_i, ptrs);
+      else if (!wlw_state.shm
+               && !strcmp (iname, wlw_interface_names[wl_shm_i].str))
+        wlw_state.shm = wl_registry_r_bind (msg->hdr.object, wl_shm_i, ptrs);
+    }
+
+  if (wlw_state.compositor && wlw_state.seat && wlw_state.wm_base
+      && wlw_state.shm)
+    wlw_initialise_everything ();
+}
+
+static void
+wlw_on_toplevel_configure (const struct wlw_untyped *msgs, int n)
+{
+  const struct xdg_toplevel_e_configure *event =
+    (const void *) &msgs[0].payload;
+  assert (n == 1);
+  if (event->width)
+    wlw_face.pending_width = event->width;
+  if (event->height)
+    wlw_face.pending_height = event->height;
+}
+
+static void
+wlw_resize_window (void)
+{
+  struct
+  {
+    struct wl_shm_pool_r_resize resize;
+    struct wl_buffer_r_destroy destroy;
+    struct wl_shm_pool_r_create_buffer buffer;
+    struct wl_surface_r_attach attach;
+    struct wl_surface_r_damage_buffer damage;
+    struct wl_surface_r_commit commit;
+  } tx;
+  int new_size = wlw_face.pending_width * wlw_face.pending_height * 4;
+  int needs_resize /* wrt backing buffer */  = new_size > wlw_face.cap;
+
+  if (needs_resize)
+    {
+      ftruncate (wlw_face.fd, new_size);
+      wlw_face.fb =
+        mremap (wlw_face.fb, wlw_face.cap, new_size, MREMAP_MAYMOVE);
+      wlw_face.cap = new_size;
+
+      tx.resize.hdr =
+        wlw_make_header (wlw_face.pool, sizeof (tx.resize),
+                         wl_shm_pool_r_resize_op);
+      tx.resize.size = wlw_face.cap;
+    }
+
+  {
+    unsigned int b;
+    for (b = 0; b < wlw_face.pending_width * wlw_face.pending_height; b++)
+      wlw_face.fb[b] =
+        0xFF00FF00 | (0xFF * b /
+                      (wlw_face.pending_width * wlw_face.pending_height));
+  }
+
+  tx.destroy.hdr =
+    wlw_make_header (wlw_face.buffer, sizeof (tx.destroy),
+                     wl_buffer_r_destroy_op);
+
+  tx.buffer.hdr =
+    wlw_make_header (wlw_face.pool, sizeof (tx.buffer),
+                     wl_shm_pool_r_create_buffer_op);
+  tx.buffer.id = wlw_face.buffer;
+  tx.buffer.offset = 0;
+  tx.buffer.width = wlw_face.pending_width;
+  tx.buffer.height = wlw_face.pending_height;
+  tx.buffer.stride = wlw_face.pending_width * 4;
+  tx.buffer.format = wl_shm_format_argb8888;
+
+  tx.attach.hdr =
+    wlw_make_header (wlw_state.surface, sizeof (tx.attach),
+                     wl_surface_r_attach_op);
+  tx.attach.buffer = wlw_face.buffer;
+  tx.attach.x = 0;
+  tx.attach.y = 0;
+
+  tx.damage.hdr =
+    wlw_make_header (wlw_state.surface, sizeof (tx.damage),
+                     wl_surface_r_damage_buffer_op);
+  tx.damage.x = 0;
+  tx.damage.y = 0;
+  tx.damage.width = wlw_face.pending_width;
+  tx.damage.height = wlw_face.pending_height;
+
+  tx.commit.hdr =
+    wlw_make_header (wlw_state.surface, sizeof (tx.commit),
+                     wl_surface_r_commit_op);
+
+  wlw_face.width = wlw_face.pending_width;
+  wlw_face.height = wlw_face.pending_height;
+
+  if (needs_resize)
+    write (wlw_sockfd, (char *) &tx, sizeof (tx));
+  else
+    write (wlw_sockfd, ((char *) &tx) + sizeof (tx.resize),
+           sizeof (tx) - sizeof (tx.resize));
+}
+
+static void
+wlw_on_configure (const struct wlw_untyped *msgs, int n)
+{
+  const struct xdg_surface_e_configure *event =
+    (const void *) &msgs[0].payload;
+  struct xdg_surface_r_ack_configure request;
+  assert (n == 1);
+
+  request.hdr =
+    wlw_make_header (msgs[0].hdr.object, sizeof (request),
+                     xdg_surface_r_ack_configure_op);
+  request.serial = event->serial;
+  write (wlw_sockfd, &request, sizeof (request));
+
+  if (wlw_face.width != wlw_face.pending_width
+      || wlw_face.height != wlw_face.pending_height)
+    wlw_resize_window ();
+}
+
+static void
+wlw_on_ping (const struct wlw_untyped *msgs, int n)
+{
+  struct xdg_wm_base_e_ping *ping = (void *) &msgs[0].payload;
+  struct xdg_wm_base_r_pong pong;
+  assert (n == 1);
+  pong.hdr =
+    wlw_make_header (msgs[0].hdr.object, sizeof (pong),
+                     xdg_wm_base_r_pong_op);
+  pong.serial = ping->serial;
+  write (wlw_sockfd, &pong, sizeof (pong));
+}
+
+static void
+wlw_ignore_named (const struct wlw_untyped *msgs, int n)
+{
+  enum wlw_interface interface = wlw_typeof[msgs[0].hdr.object];
+  uint16_t opcode = wlw_get_opcode (&msgs[0].hdr);
+
+  switch (interface << 16 | opcode)
+    {
+    case (wl_shm_i << 16 | wl_shm_e_format_op):
+    case (wl_display_i << 16 | wl_display_e_delete_id_op):
+    case (wl_seat_i << 16 | wl_seat_e_name_op):
+    case (wl_seat_i << 16 | wl_seat_e_capabilities_op):
+    case (wl_surface_i << 16 | wl_surface_e_preferred_buffer_scale_op):
+    case (wl_surface_i << 16 | wl_surface_e_preferred_buffer_transform_op):
+    case (wl_buffer_i << 16 | wl_buffer_e_release_op):
+    case (xdg_toplevel_i << 16 | xdg_toplevel_e_wm_capabilities_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_keymap_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_repeat_info_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_modifiers_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_enter_op):
+    case (wl_keyboard_i << 16 | wl_keyboard_e_leave_op):
+      break;
+    default:
+      fprintf (stderr, "%d unhandled events: %s.%d\n", n,
+               wlw_interface_names[interface].str, opcode);
+    }
+}
+
+void
+wlw_setup_basic_toplevel_hooks (void)
+{
+  wlw_register (wl_display_i, wl_display_e_error_op, wlw_on_error);
+  wlw_register (wl_registry_i, wl_registry_e_global_op,
+                wlw_on_registry_global);
+  wlw_register (xdg_surface_i, xdg_surface_e_configure_op, wlw_on_configure);
+  wlw_register (xdg_toplevel_i, xdg_toplevel_e_configure_op,
+                wlw_on_toplevel_configure);
+  wlw_register (xdg_wm_base_i, xdg_wm_base_e_ping_op, wlw_on_ping);
+  wlw_dispatch_fallback = wlw_ignore_named;
+}
+
+void wlw_kickoff(void)
+{
+  wlw_open ();
+
+  struct wl_display_r_get_registry msg;
+  msg.hdr = wlw_make_header (1, sizeof (msg), wl_display_r_get_registry_op);
+  msg.registry = wlw_genid (wl_registry_i);
+  write (wlw_sockfd, &msg, sizeof (msg));
+}
 
 #endif /* _WLW_C */
