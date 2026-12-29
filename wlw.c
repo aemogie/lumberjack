@@ -21,7 +21,7 @@ static void
 wlw_open (void)
 {
   const char *runtime_dir, *wayland_display;
-  struct sockaddr_un addr;
+  struct sockaddr_un addr = { 0 };
 
   addr.sun_family = AF_UNIX;
   runtime_dir = getenv ("XDG_RUNTIME_DIR");
@@ -353,7 +353,7 @@ wlw_register (enum wlw_interface interface, int opcode, wlw_callback cb)
 
 typedef wlw_word wlw_new_id;
 
-enum wlw_interface wlw_typeof[64];
+static enum wlw_interface wlw_typeof[64];
 
 static wlw_new_id
 wlw_genid (enum wlw_interface interface)
@@ -954,7 +954,7 @@ wlw_ignore_named (const struct wlw_untyped *msgs, int n)
     }
 }
 
-void
+static void
 wlw_setup_basic_toplevel_hooks (void)
 {
   wlw_register (wl_display_i, wl_display_e_error_op, wlw_on_error);
@@ -967,7 +967,8 @@ wlw_setup_basic_toplevel_hooks (void)
   wlw_dispatch_fallback = wlw_ignore_named;
 }
 
-void wlw_kickoff(void)
+static void
+wlw_kickoff (void)
 {
   wlw_open ();
 

@@ -82,7 +82,7 @@ main (void)
   wlw_register (wl_keyboard_i, wl_keyboard_e_modifiers_op, on_mod);
   wlw_setup_basic_toplevel_hooks ();
 
-  wlw_kickoff();
+  wlw_kickoff ();
   while (!should_stop)
     wlw_dispatch ();
 
